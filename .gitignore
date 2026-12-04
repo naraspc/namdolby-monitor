@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+config.json
+notifications.json
+notifications.tmp
+monitor.log
+config.backup.json
+config.*.local.json
+.env
+.env.*
+seat_diagnostic.txt
+diagnostic*.json
+*.log
+*.tmp
+*.zip
