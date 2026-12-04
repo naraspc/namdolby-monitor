@@ -1,0 +1,9 @@
+{
+  "permission_confirmed": false,
+  "poll_interval_seconds": 900,
+  "action_interval_seconds": 1,
+  "ntfy_topic": "",
+  "action_jitter_min_seconds": 0.0,
+  "action_jitter_max_seconds": 1.0,
+  "scan_start_date": "2026-12-16"
+}
