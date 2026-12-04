@@ -11,7 +11,7 @@ from urllib.request import Request, urlopen
 from urllib.error import URLError
 
 from playwright.sync_api import sync_playwright, Error as PlaywrightError
-from browser import MegaboxBrowser, VerificationError, AccessRestricted, DateUnverified, THEATER_URL, wait_for_diagnostic_enter
+from browser import MegaboxBrowser, VerificationError, AccessRestricted, DateUnverified, DatePageUnchanged, THEATER_URL, wait_for_diagnostic_enter
 from domain import find_central_block_pairs
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -160,6 +160,7 @@ def scan_showtimes(browser: MegaboxBrowser, notifier: Notifier, config: dict,
     processed_dates = set()
     unverified = set()
     page_moves = 0
+    partial_scan = False
     while True:
         # 같은 화면에 비활성 날짜와 활성 날짜가 섞여 있어도 활성 날짜는 모두 검사한다.
         # 매번 화면을 다시 읽으므로 검사 도중 새로 열린 날짜도 다음 반복에서 확인한다.
@@ -189,10 +190,18 @@ def scan_showtimes(browser: MegaboxBrowser, notifier: Notifier, config: dict,
         if page_moves >= 60:
             raise VerificationError('달력 페이지 안전 한도에 도달했습니다.')
         logging.info('현재 날짜 목록 검사 완료. 다음 날짜 목록 확인')
-        if not browser.advance_date_page():
+        try:
+            if not browser.advance_date_page():
+                break
+        except DatePageUnchanged as error:
+            # 다음 목록 확인만 실패한 경우 재클릭하지 않고 기존 조회 주기로 돌아간다.
+            browser.check_access()
+            logging.warning('%s 이번 순회만 부분 완료 처리합니다.', error)
+            partial_scan = True
             break
         page_moves += 1
-    logging.info('조회 종료: 대상 %s개 날짜, 미확인 날짜 %s', len(processed_dates), sorted(unverified))
+    logging.info('조회 %s: 대상 %s개 날짜, 미확인 날짜 %s',
+                 '부분 완료' if partial_scan else '종료', len(processed_dates), sorted(unverified))
     return False
 
 

@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import Mock, patch
-from browser import DateUnverified
+from browser import DateUnverified, DatePageUnchanged, AccessRestricted, VerificationError
 from domain import Showtime
 from monitor import scan_showtimes
 
@@ -133,6 +133,39 @@ class ScanOrderTest(unittest.TestCase):
         scan_showtimes(browser, Mock(), {})
         browser.open_date.assert_not_called()
         browser.advance_date_page.assert_not_called()
+
+
+    def test_unchanged_page_ends_only_current_scan_and_next_scan_rechecks_dates(self):
+        browser = Mock()
+        browser.read_showtimes.return_value = []
+        browser.list_date_statuses.return_value = [('2026-12-19', True)]
+        browser.advance_date_page.side_effect = DatePageUnchanged('날짜 목록 변경 없음')
+        with self.assertLogs(level='WARNING'):
+            self.assertFalse(scan_showtimes(browser, Mock(), {}, refresh_schedule=False))
+        browser.advance_date_page.assert_called_once()
+        browser.check_access.assert_called_once()
+        browser.list_date_statuses.return_value = [('2026-12-19', True), ('2026-12-20', True), ('2026-12-21', False)]
+        self.assertFalse(scan_showtimes(browser, Mock(), {}))
+        browser.open_schedule.assert_called_once()
+        self.assertEqual([call.args[0] for call in browser.open_date.call_args_list],
+                         ['2026-12-19', '2026-12-19', '2026-12-20'])
+
+    def test_unchanged_page_does_not_suppress_access_restriction(self):
+        browser = Mock()
+        browser.read_showtimes.return_value = []
+        browser.list_date_statuses.return_value = [('2026-12-19', True)]
+        browser.advance_date_page.side_effect = DatePageUnchanged('날짜 목록 변경 없음')
+        browser.check_access.side_effect = AccessRestricted('CAPTCHA')
+        with self.assertRaises(AccessRestricted):
+            scan_showtimes(browser, Mock(), {})
+
+    def test_unknown_calendar_structure_remains_fatal(self):
+        browser = Mock()
+        browser.read_showtimes.return_value = []
+        browser.list_date_statuses.return_value = [('2026-12-19', True)]
+        browser.advance_date_page.side_effect = VerificationError('구조 변경')
+        with self.assertRaises(VerificationError):
+            scan_showtimes(browser, Mock(), {})
 
 
 if __name__ == '__main__':

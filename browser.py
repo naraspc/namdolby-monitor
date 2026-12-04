@@ -27,6 +27,10 @@ class DateUnverified(VerificationError):
     """상영 날짜를 확정할 수 없는 경우 해당 날짜를 미확인으로 기록한다."""
 
 
+class DatePageUnchanged(VerificationError):
+    """정상 달력이 그대로인 경우 이번 순회만 종료한다."""
+
+
 def normalize(text: str) -> str:
     return re.sub(r'\s+', '', text).casefold()
 
@@ -243,6 +247,7 @@ class MegaboxBrowser:
         self.wait_before_action()
         button.click()
         deadline = time.monotonic() + 8
+        after = None
         while time.monotonic() < deadline:
             self.page.wait_for_timeout(350)
             after = [day for day, _ in self.calendar_buttons()]
@@ -250,9 +255,13 @@ class MegaboxBrowser:
                 if after[0] <= before[0] or (after[0] - before[0]).days > len(before):
                     raise VerificationError('다음 날짜 목록이 순서대로 이동하지 않았습니다.')
                 return True
+        # 정상 달력이 유지된 경우만 복구 대상으로 분리한다. 접근 제한이나 구조 오류는 그대로 중단한다.
+        self.check_access()
+        if button.count() != 1 or not button.is_visible() or after != before:
+            raise VerificationError('다음 날짜 목록 이동 후 달력 상태 미확인')
         if not self.date_enabled(button):
             return False
-        raise VerificationError('다음 날짜 목록 이동을 확인하지 못했습니다.')
+        raise DatePageUnchanged('다음 날짜 목록이 변경되지 않았습니다.')
 
     def open_date(self, selected_date: str) -> None:
         for _ in range(60):

@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
-from browser import classify_seat, resolve_calendar_days, VerificationError, MegaboxBrowser
+from browser import classify_seat, resolve_calendar_days, VerificationError, MegaboxBrowser, DatePageUnchanged, AccessRestricted
 from domain import Seat, find_central_pairs
 
 
@@ -48,6 +48,62 @@ class CalendarSnapshotTest(unittest.TestCase):
             result = self.browser.calendar_buttons()
         self.assertEqual([day for day, _ in result], [date(2026, 12, day) for day in (4, 5, 6)])
         self.assertEqual(read.call_count, 4)
+
+
+class CalendarAdvanceTest(unittest.TestCase):
+    def setUp(self):
+        self.page = Mock()
+        self.button = self.page.locator.return_value
+        self.button.count.return_value = 1
+        self.button.is_visible.return_value = True
+        self.button.is_enabled.return_value = True
+        self.button.get_attribute.return_value = None
+        self.browser = MegaboxBrowser(self.page, {
+            'action_interval_seconds': 1, 'action_jitter_min_seconds': 0,
+            'action_jitter_max_seconds': 1, 'expected_g_row_seat_count': 24,
+        })
+        self.calendar = [(date(2026, 12, day), Mock()) for day in range(13, 20)]
+        access_patch = patch.object(self.browser, 'check_access')
+        wait_patch = patch.object(self.browser, 'wait_before_action')
+        self.access = access_patch.start()
+        self.addCleanup(access_patch.stop)
+        wait_patch.start()
+        self.addCleanup(wait_patch.stop)
+
+    def test_unchanged_enabled_calendar_raises_recoverable_exception(self):
+        with patch.object(self.browser, 'calendar_buttons', return_value=self.calendar), patch(
+                'browser.time.monotonic', side_effect=[0, 1, 9]):
+            with self.assertRaises(DatePageUnchanged):
+                self.browser.advance_date_page()
+        self.button.click.assert_called_once()
+
+    def test_disabled_next_button_ends_page_without_clicking(self):
+        self.button.is_enabled.return_value = False
+        self.assertFalse(self.browser.advance_date_page())
+        self.button.click.assert_not_called()
+
+    def test_access_restriction_at_timeout_is_not_recoverable(self):
+        self.access.side_effect = [None, AccessRestricted('CAPTCHA')]
+        with patch.object(self.browser, 'calendar_buttons', return_value=self.calendar), patch(
+                'browser.time.monotonic', side_effect=[0, 1, 9]):
+            with self.assertRaises(AccessRestricted):
+                self.browser.advance_date_page()
+
+    def test_invalid_calendar_movement_stays_fatal(self):
+        earlier = [(date(2026, 12, day), Mock()) for day in range(6, 13)]
+        with patch.object(self.browser, 'calendar_buttons', side_effect=[self.calendar, earlier]), patch(
+                'browser.time.monotonic', side_effect=[0, 1]):
+            with self.assertRaises(VerificationError) as raised:
+                self.browser.advance_date_page()
+        self.assertNotIsInstance(raised.exception, DatePageUnchanged)
+
+    def test_missing_button_after_timeout_stays_fatal(self):
+        self.button.count.side_effect = [1, 0]
+        with patch.object(self.browser, 'calendar_buttons', return_value=self.calendar), patch(
+                'browser.time.monotonic', side_effect=[0, 1, 9]):
+            with self.assertRaises(VerificationError) as raised:
+                self.browser.advance_date_page()
+        self.assertNotIsInstance(raised.exception, DatePageUnchanged)
 
 
 class SeatStatusTest(unittest.TestCase):
